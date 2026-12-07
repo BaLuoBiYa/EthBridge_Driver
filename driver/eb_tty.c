@@ -21,11 +21,11 @@
 
 #include "eb_internal.h"
 
-#define EB_TTY_MAX_MINORS	64
-#define EB_TTY_TX_BUF_SIZE	4096
-#define EB_TTY_MIN_BAUD		1200
-#define EB_TTY_MAX_BAUD		20000000
-#define EB_TTY_JSON_BUF_SIZE	128
+#define EB_TTY_MAX_MINORS 64
+#define EB_TTY_TX_BUF_SIZE 4096
+#define EB_TTY_MIN_BAUD 1200
+#define EB_TTY_MAX_BAUD 20000000
+#define EB_TTY_JSON_BUF_SIZE 128
 
 struct eb_tty_port {
 	struct eb_node *node;
@@ -66,14 +66,15 @@ static int eb_tty_send_cfg(struct eb_tty_port *ep, u32 baud, u8 data_bits,
 	if (len < 0)
 		return len;
 
-	return eb_xfer(ep->node, ep->ch_id, EB_CTRL_CFG_SETTING_SET,
-		       json, (size_t)len, NULL, 0, NULL,
-		       EB_DEFAULT_XFER_TIMEOUT_MS, EB_DEFAULT_XFER_RETRIES);
+	return eb_xfer(ep->node, ep->ch_id, EB_CTRL_CFG_SETTING_SET, json,
+		       (size_t)len, NULL, 0, NULL, EB_DEFAULT_XFER_TIMEOUT_MS,
+		       EB_DEFAULT_XFER_RETRIES);
 }
 
 static void eb_tty_tx_work_fn(struct work_struct *work)
 {
-	struct eb_tty_port *ep = container_of(work, struct eb_tty_port, tx_work);
+	struct eb_tty_port *ep =
+		container_of(work, struct eb_tty_port, tx_work);
 	unsigned long flags;
 	unsigned int n;
 	int ret;
@@ -323,10 +324,8 @@ static void eb_tty_set_termios(struct tty_struct *tty,
 	stop_bits = C_CSTOPB(tty) ? 2 : 1;
 
 	mutex_lock(&ep->node->cfg_lock);
-	changed = !ep->termios_configured ||
-		  ep->baud_rate != baud ||
-		  ep->data_bits != data_bits ||
-		  ep->stop_bits != stop_bits ||
+	changed = !ep->termios_configured || ep->baud_rate != baud ||
+		  ep->data_bits != data_bits || ep->stop_bits != stop_bits ||
 		  strcmp(ep->parity, parity) != 0;
 
 	ep->baud_rate = baud;
@@ -338,9 +337,10 @@ static void eb_tty_set_termios(struct tty_struct *tty,
 	if (changed && READ_ONCE(ep->node->online)) {
 		ret = eb_tty_send_cfg(ep, baud, data_bits, parity, stop_bits);
 		if (ret)
-			netdev_warn(ep->node->netdev,
-				    "ethbridge: ttyEB%u set_termios failed: %d\n",
-				    ep->minor, ret);
+			netdev_warn(
+				ep->node->netdev,
+				"ethbridge: ttyEB%u set_termios failed: %d\n",
+				ep->minor, ret);
 	}
 	mutex_unlock(&ep->node->cfg_lock);
 }
@@ -394,9 +394,9 @@ int eb_tty_init(void)
 {
 	int ret;
 
-	eb_tty_driver = tty_alloc_driver(EB_TTY_MAX_MINORS,
-					 TTY_DRIVER_REAL_RAW |
-					 TTY_DRIVER_DYNAMIC_DEV);
+	eb_tty_driver =
+		tty_alloc_driver(EB_TTY_MAX_MINORS,
+				 TTY_DRIVER_REAL_RAW | TTY_DRIVER_DYNAMIC_DEV);
 	if (IS_ERR(eb_tty_driver)) {
 		ret = PTR_ERR(eb_tty_driver);
 		eb_tty_driver = NULL;
@@ -408,7 +408,8 @@ int eb_tty_init(void)
 	eb_tty_driver->type = TTY_DRIVER_TYPE_SERIAL;
 	eb_tty_driver->subtype = SERIAL_TYPE_NORMAL;
 	eb_tty_driver->init_termios = tty_std_termios;
-	eb_tty_driver->init_termios.c_cflag = B115200 | CS8 | CREAD | HUPCL | CLOCAL;
+	eb_tty_driver->init_termios.c_cflag = B115200 | CS8 | CREAD | HUPCL |
+					      CLOCAL;
 	eb_tty_driver->init_termios.c_ispeed = 115200;
 	eb_tty_driver->init_termios.c_ospeed = 115200;
 	tty_set_operations(eb_tty_driver, &eb_tty_ops);
@@ -493,8 +494,8 @@ int eb_tty_attach_ch(struct eb_channel *ch)
 	WRITE_ONCE(ch->priv, ep);
 
 	netdev_info(ch->node->netdev,
-		    "ethbridge: node %pM ch%u (%s) -> /dev/%s\n",
-		    ch->node->mac, ch->ch_id, ch->name, ch->devname);
+		    "ethbridge: node %pM ch%u (%s) -> /dev/%s\n", ch->node->mac,
+		    ch->ch_id, ch->name, ch->devname);
 	return 0;
 }
 
@@ -582,9 +583,10 @@ void eb_tty_on_reconnect(struct eb_channel *ch)
 		ret = eb_tty_send_cfg(ep, ep->baud_rate, ep->data_bits,
 				      ep->parity, ep->stop_bits);
 		if (ret)
-			netdev_warn(ep->node->netdev,
-				    "ethbridge: ttyEB%u reconnect termios replay failed: %d\n",
-				    ep->minor, ret);
+			netdev_warn(
+				ep->node->netdev,
+				"ethbridge: ttyEB%u reconnect termios replay failed: %d\n",
+				ep->minor, ret);
 	}
 	mutex_unlock(&ep->node->cfg_lock);
 }

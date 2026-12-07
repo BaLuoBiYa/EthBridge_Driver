@@ -88,8 +88,8 @@ static struct sk_buff *eb_alloc_tx_skb(struct eb_node *node, u16 ethertype,
 	struct eb_l2_hdr *l2;
 	size_t frame_len = sizeof(*l2) + payload_len;
 
-	skb = alloc_skb(LL_RESERVED_SPACE(dev) + frame_len +
-			dev->needed_tailroom, gfp);
+	skb = alloc_skb(
+		LL_RESERVED_SPACE(dev) + frame_len + dev->needed_tailroom, gfp);
 	if (!skb)
 		return NULL;
 
@@ -173,8 +173,7 @@ int eb_tx_ctrl(struct eb_node *node, u8 ch_id, u16 ctrl_word, u32 seq,
 }
 
 static void eb_handle_evt(struct eb_node *node, u8 ch_id, u16 ctrl_word,
-			  u8 severity, u32 seq, const u8 *body,
-			  size_t body_len)
+			  u8 severity, u32 seq, const u8 *body, size_t body_len)
 {
 	switch (ctrl_word) {
 	case EB_EVT_NODE_BOOT:
@@ -186,10 +185,10 @@ static void eb_handle_evt(struct eb_node *node, u8 ch_id, u16 ctrl_word,
 		break;
 	case EB_EVT_NODE_STATE:
 		if (body_len >= 3)
-			netdev_info(node->netdev,
-				    "ethbridge: node %pM state %u -> %u (reason=%u, sev=%u)\n",
-				    node->mac, body[1], body[0], body[2],
-				    severity);
+			netdev_info(
+				node->netdev,
+				"ethbridge: node %pM state %u -> %u (reason=%u, sev=%u)\n",
+				node->mac, body[1], body[0], body[2], severity);
 		break;
 	case EB_EVT_CH_STATE:
 		if (body_len >= 2)
@@ -198,9 +197,10 @@ static void eb_handle_evt(struct eb_node *node, u8 ch_id, u16 ctrl_word,
 				    node->mac, ch_id, body[1], body[0]);
 		break;
 	case EB_EVT_CH_ALERT:
-		netdev_warn(node->netdev,
-			    "ethbridge: node %pM ch%u alert (sev=%u, len=%zu)\n",
-			    node->mac, ch_id, severity, body_len);
+		netdev_warn(
+			node->netdev,
+			"ethbridge: node %pM ch%u alert (sev=%u, len=%zu)\n",
+			node->mac, ch_id, severity, body_len);
 		break;
 	default:
 		netdev_dbg(node->netdev,
@@ -276,8 +276,8 @@ static int eb_rx_handler(struct sk_buff *skb, struct net_device *dev,
 		body_len = skb->len - sizeof(*chdr);
 
 		if (role == EB_CTRL_ROLE_ACK || role == EB_CTRL_ROLE_NACK)
-			eb_xfer_rx(node, l2.ch_id, ctrl_word, chdr->status,
-				   seq, body, body_len);
+			eb_xfer_rx(node, l2.ch_id, ctrl_word, chdr->status, seq,
+				   body, body_len);
 		else if (role == EB_CTRL_ROLE_EVT)
 			eb_handle_evt(node, l2.ch_id, ctrl_word, chdr->status,
 				      seq, body, body_len);
@@ -340,8 +340,8 @@ static int eb_query_node_info(struct eb_node *node)
 	if (!buf)
 		return -ENOMEM;
 
-	ret = eb_xfer(node, EB_CH_SYSTEM, EB_CTRL_NODE_INFO,
-		      NULL, 0, buf, 256, &rsp_len, 300, 3);
+	ret = eb_xfer(node, EB_CH_SYSTEM, EB_CTRL_NODE_INFO, NULL, 0, buf, 256,
+		      &rsp_len, 300, 3);
 	if (ret)
 		goto out;
 
@@ -381,8 +381,8 @@ static int eb_query_node_discover(struct eb_node *node)
 	if (!buf)
 		return -ENOMEM;
 
-	ret = eb_xfer(node, EB_CH_SYSTEM, EB_CTRL_NODE_DISCOVER,
-		      NULL, 0, buf, EB_MAX_CTRL_BODY_LEN, &rsp_len, 300, 3);
+	ret = eb_xfer(node, EB_CH_SYSTEM, EB_CTRL_NODE_DISCOVER, NULL, 0, buf,
+		      EB_MAX_CTRL_BODY_LEN, &rsp_len, 300, 3);
 	if (ret)
 		goto out;
 
@@ -413,9 +413,10 @@ static int eb_query_node_discover(struct eb_node *node)
 		}
 
 		if (chdr.ch_id >= EB_MAX_CHANNELS) {
-			netdev_warn(node->netdev,
-				    "ethbridge: node %pM ch_id %u >= max %u, skipping\n",
-				    node->mac, chdr.ch_id, EB_MAX_CHANNELS);
+			netdev_warn(
+				node->netdev,
+				"ethbridge: node %pM ch_id %u >= max %u, skipping\n",
+				node->mac, chdr.ch_id, EB_MAX_CHANNELS);
 			off += chdr.name_len;
 			continue;
 		}
@@ -471,9 +472,8 @@ static int eb_send_heartbeat_once(struct eb_node *node, u32 timeout_ms,
 
 	req.host_time_us = cpu_to_le64(ktime_to_us(ktime_get()));
 
-	ret = eb_xfer(node, EB_CH_SYSTEM, EB_CTRL_NODE_HEARTBEAT,
-		      &req, sizeof(req), &rsp, sizeof(rsp), &rsp_len,
-		      timeout_ms, 1);
+	ret = eb_xfer(node, EB_CH_SYSTEM, EB_CTRL_NODE_HEARTBEAT, &req,
+		      sizeof(req), &rsp, sizeof(rsp), &rsp_len, timeout_ms, 1);
 	if (ret)
 		return ret;
 	if (rsp_len < sizeof(rsp))
@@ -492,8 +492,8 @@ static int eb_send_heartbeat_once(struct eb_node *node, u32 timeout_ms,
 
 static void eb_hb_work_fn(struct work_struct *work)
 {
-	struct eb_node *node = container_of(to_delayed_work(work),
-					    struct eb_node, hb_work);
+	struct eb_node *node =
+		container_of(to_delayed_work(work), struct eb_node, hb_work);
 	u64 uptime_us = 0;
 	u32 rtt_us = 0;
 	u32 timeout_ms;
@@ -528,11 +528,13 @@ static void eb_hb_work_fn(struct work_struct *work)
 
 		if (was_offline || rebooted) {
 			eb_query_node_info(node);
-			netdev_info(node->netdev,
-				    "ethbridge: node %pM %s (fw %s, rtt %u us)\n",
-				    node->mac,
-				    rebooted ? "reconnected after reboot" : "online",
-				    node->fw_ver, rtt_us);
+			netdev_info(
+				node->netdev,
+				"ethbridge: node %pM %s (fw %s, rtt %u us)\n",
+				node->mac,
+				rebooted ? "reconnected after reboot" :
+					   "online",
+				node->fw_ver, rtt_us);
 			eb_node_notify_channels(node, true);
 		}
 	} else if (ret != -ENODEV) {
@@ -540,9 +542,10 @@ static void eb_hb_work_fn(struct work_struct *work)
 		if (READ_ONCE(node->online) &&
 		    node->hb_miss_cnt >= EB_HB_MISS_LIMIT) {
 			WRITE_ONCE(node->online, false);
-			netdev_warn(node->netdev,
-				    "ethbridge: node %pM offline (%u missed heartbeats)\n",
-				    node->mac, node->hb_miss_cnt);
+			netdev_warn(
+				node->netdev,
+				"ethbridge: node %pM offline (%u missed heartbeats)\n",
+				node->mac, node->hb_miss_cnt);
 			eb_node_notify_channels(node, false);
 		}
 	}
@@ -659,9 +662,10 @@ int eb_node_attach(int ifindex, const u8 mac[ETH_ALEN], u32 hb_interval_ms,
 	schedule_delayed_work(&node->hb_work,
 			      msecs_to_jiffies(node->hb_interval_ms));
 
-	netdev_info(dev,
-		    "ethbridge: attached node %pM (fw %s, %u channels, rtt %u us)\n",
-		    node->mac, node->fw_ver, node->num_channels, node->rtt_us);
+	netdev_info(
+		dev,
+		"ethbridge: attached node %pM (fw %s, %u channels, rtt %u us)\n",
+		node->mac, node->fw_ver, node->num_channels, node->rtt_us);
 
 	if (out_node)
 		*out_node = node;

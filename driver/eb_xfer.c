@@ -143,9 +143,9 @@ static struct eb_pending *eb_alloc_slot_locked(struct eb_node *node)
 }
 
 int eb_xfer_raw(struct eb_node *node, u8 ch_id, u16 ctrl_word,
-		const void *req_body, size_t req_len,
-		void *rsp_buf, size_t rsp_cap, size_t *rsp_len_out,
-		u8 *status_out, u32 timeout_ms, u8 retries, bool no_ack)
+		const void *req_body, size_t req_len, void *rsp_buf,
+		size_t rsp_cap, size_t *rsp_len_out, u8 *status_out,
+		u32 timeout_ms, u8 retries, bool no_ack)
 {
 	struct eb_pending *slot;
 	unsigned long flags;
@@ -161,10 +161,11 @@ int eb_xfer_raw(struct eb_node *node, u8 ch_id, u16 ctrl_word,
 	if (READ_ONCE(node->detaching))
 		return -ENODEV;
 
-	timeout_ms = timeout_ms ? min_t(u32, timeout_ms, EB_MAX_XFER_TIMEOUT_MS)
-				: EB_DEFAULT_XFER_TIMEOUT_MS;
-	retries = retries ? min_t(u8, retries, EB_MAX_XFER_RETRIES)
-			  : EB_DEFAULT_XFER_RETRIES;
+	timeout_ms = timeout_ms ?
+			     min_t(u32, timeout_ms, EB_MAX_XFER_TIMEOUT_MS) :
+			     EB_DEFAULT_XFER_TIMEOUT_MS;
+	retries = retries ? min_t(u8, retries, EB_MAX_XFER_RETRIES) :
+			    EB_DEFAULT_XFER_RETRIES;
 
 	if (no_ack || (ctrl_word & EB_CTRL_NO_ACK)) {
 		wire_ctrl = (ctrl_word & ~EB_CTRL_ROLE_MASK) | EB_CTRL_NO_ACK;
@@ -254,17 +255,16 @@ int eb_xfer_raw(struct eb_node *node, u8 ch_id, u16 ctrl_word,
 	return ret;
 }
 
-int eb_xfer(struct eb_node *node, u8 ch_id, u16 ctrl_word,
-	    const void *req_body, size_t req_len,
-	    void *rsp_buf, size_t rsp_cap, size_t *rsp_len_out,
+int eb_xfer(struct eb_node *node, u8 ch_id, u16 ctrl_word, const void *req_body,
+	    size_t req_len, void *rsp_buf, size_t rsp_cap, size_t *rsp_len_out,
 	    u32 timeout_ms, u8 retries)
 {
 	u8 status = EB_STATUS_OK;
 	int ret;
 
-	ret = eb_xfer_raw(node, ch_id, ctrl_word, req_body, req_len,
-			  rsp_buf, rsp_cap, rsp_len_out, &status,
-			  timeout_ms, retries, false);
+	ret = eb_xfer_raw(node, ch_id, ctrl_word, req_body, req_len, rsp_buf,
+			  rsp_cap, rsp_len_out, &status, timeout_ms, retries,
+			  false);
 	if (ret)
 		return ret;
 

@@ -16,9 +16,10 @@ int eb_json_fmt_rs485(char *buf, size_t len, u32 baud_rate, u8 data_bits,
 	if (!buf || !len || !parity)
 		return -EINVAL;
 
-	n = snprintf(buf, len,
-		     "{\"baud_rate\":%u,\"data_bits\":%u,\"parity\":\"%s\",\"stop_bits\":%u}",
-		     baud_rate, data_bits, parity, stop_bits);
+	n = snprintf(
+		buf, len,
+		"{\"baud_rate\":%u,\"data_bits\":%u,\"parity\":\"%s\",\"stop_bits\":%u}",
+		baud_rate, data_bits, parity, stop_bits);
 	if (n < 0 || (size_t)n >= len)
 		return -ENOSPC;
 
