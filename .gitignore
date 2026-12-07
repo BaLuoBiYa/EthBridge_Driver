@@ -30,3 +30,5 @@ host/ebctl
 *.swp
 *~
 .DS_Store
+
+!go.mod

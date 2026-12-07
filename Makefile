@@ -24,6 +24,7 @@ compile_commands:
 	@if [ -f "$(KDIR)/scripts/clang-tools/gen_compile_commands.py" ] && [ -d "$(DRV_BUILD)" ]; then \
 		python3 "$(KDIR)/scripts/clang-tools/gen_compile_commands.py" \
 			-d "$(DRV_BUILD)" -o "$(ROOT_DIR)/compile_commands.json"; \
+		ln -sf "$(ROOT_DIR)/compile_commands.json" "$(BUILD_DIR)/compile_commands.json"; \
 	fi
 
 host ebctl:

@@ -15,7 +15,7 @@
         "on_timeout": "safe_stop",
         "on_link_down": "immediate"
       },
-      "rs485": [
+      "channels": [
         {
           "channel": "usart1:rs485",
           "device_path": "/dev/ttyEB0",
@@ -34,9 +34,7 @@
               "02060000000089f9"
             ]
           }
-        }
-      ],
-      "can": [
+        },
         {
           "channel": "fdcan1:can",
           "can_ifname": "vcan0",
