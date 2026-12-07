@@ -147,7 +147,7 @@ func (c *ebClient) Attach(ifindex uint32, mac net.HardwareAddr, hbIntervalMS uin
 	msgs, err := c.conn.Execute(genetlink.Message{
 		Header: genetlink.Header{Command: ebCmdAttach, Version: ebGenlVersion},
 		Data:   data,
-	}, c.family.ID, netlink.Request|netlink.Acknowledge)
+	}, c.family.ID, netlink.Request)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func (c *ebClient) Xfer(req XferRequest) (*XferResponse, error) {
 	msgs, err := c.conn.Execute(genetlink.Message{
 		Header: genetlink.Header{Command: ebCmdXfer, Version: ebGenlVersion},
 		Data:   data,
-	}, c.family.ID, netlink.Request|netlink.Acknowledge)
+	}, c.family.ID, netlink.Request)
 	if err != nil {
 		return nil, err
 	}

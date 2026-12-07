@@ -110,6 +110,7 @@ static struct sk_buff *eb_alloc_tx_skb(struct eb_node *node, u16 ethertype,
 static int eb_xmit_skb(struct eb_node *node, struct sk_buff *skb, u16 ethertype)
 {
 	struct net_device *dev = node->netdev;
+	int ret;
 
 	if (dev_hard_header(skb, dev, ethertype, node->mac, dev->dev_addr,
 			    skb->len) < 0) {
@@ -117,7 +118,8 @@ static int eb_xmit_skb(struct eb_node *node, struct sk_buff *skb, u16 ethertype)
 		return -EINVAL;
 	}
 
-	return net_xmit_eval(dev_queue_xmit(skb));
+	ret = dev_queue_xmit(skb);
+	return net_xmit_eval(ret);
 }
 
 int eb_tx_frame(struct eb_node *node, u16 ethertype, u8 ch_id,
