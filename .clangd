@@ -1,0 +1,30 @@
+CompileFlags:
+  Remove:
+    - -mpreferred-stack-boundary=*
+    - -mindirect-branch=*
+    - -mindirect-branch-register
+    - -mfunction-return=*
+    - -mrecord-mcount
+    - -fconserve-stack
+    - -fmin-function-alignment=*
+    - -fzero-call-used-regs=*
+    - -fzero-init-padding-bits=*
+    - -fasan-shadow-offset=*
+    - -falign-jumps=*
+    - -falign-loops=*
+    - -fno-allow-store-data-races
+    - -mno-fp-ret-in-387
+    - -mskip-rax-setup
+    - -maccumulate-outgoing-args
+    - -mharden-sls=*
+    - -Wno-packed-not-aligned
+    - -Wno-stringop-truncation
+    - -Wno-stringop-overflow
+    - -Wno-restrict
+    - -Wno-format-overflow
+    - -Wno-format-truncation
+    - -Wno-dangling-pointer
+    - -Wno-alloc-size-larger-than
+    - -Wno-maybe-uninitialized
+    - -Wframe-larger-than=*
+    - -Wa,*

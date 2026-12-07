@@ -1,0 +1,81 @@
+{
+  "schema_version": "1.0",
+  "interface": "eth0",
+  "discover_timeout_ms": 500,
+  "ctrl_timeout_ms": 200,
+  "ctrl_retries": 3,
+  "nodes": [
+    {
+      "alias": "主控网关",
+      "node_mac": "02:xx:xx:xx:xx:xx",
+      "target_state": "run",
+      "heartbeat_interval_ms": 200,
+      "watchdog": {
+        "timeout_ms": 1000,
+        "on_timeout": "safe_stop",
+        "on_link_down": "immediate"
+      },
+      "rs485": [
+        {
+          "channel": "usart1:rs485",
+          "device_path": "/dev/ttyEB0",
+          "alias": "示例RS485节点",
+          "state": "enabled",
+          "setting": {
+            "baud_rate": 9600,
+            "data_bits": 8,
+            "parity": "even",
+            "stop_bits": 1,
+            "idle_timeout_us": 20000,
+            "turnaround_us": 200,
+            "max_frame_len": 1024,
+            "safe_stop_seq": [
+              "01060000000089ca",
+              "02060000000089f9"
+            ]
+          }
+        }
+      ],
+      "can": [
+        {
+          "channel": "fdcan1:can",
+          "can_ifname": "vcan0",
+          "alias": "示例CAN通道",
+          "state": "enabled",
+          "setting": {
+            "bitrate": 1000000,
+            "fd": true,
+            "brs": true,
+            "data_bitrate": 5000000,
+            "tdc": true,
+            "listen_only": false,
+            "auto_retransmit": true,
+            "filters": [
+              {
+                "ext": false,
+                "id": 256,
+                "mask": 2032
+              }
+            ],
+            "safe_stop_seq": [
+              {
+                "id": 256,
+                "ext": false,
+                "fd": false,
+                "brs": false,
+                "data": "0000000000000000"
+              },
+              {
+                "id": 512,
+                "ext": false,
+                "fd": true,
+                "brs": true,
+                "data": "000000000000000000000000"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

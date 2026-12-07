@@ -1,0 +1,31 @@
+# Fixed build output directory & generated clangd compilation database
+/build/
+/compile_commands.json
+
+# Linux kbuild artifacts (in case of in-tree build)
+*.o
+*.ko
+*.ko.cmd
+*.mod
+*.mod.c
+*.mod.o
+*.cmd
+*.order
+*.symvers
+*.dwo
+*.a
+.tmp_versions/
+.cache.mk
+modules.order
+Module.symvers
+Module.markers
+
+# Host CLI binary
+host/ebctl
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store

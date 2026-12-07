@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0
+
+obj-m := ethbridge.o
+
+ethbridge-y := \
+	eb_main.o \
+	eb_xfer.o \
+	eb_genl.o \
+	eb_tty.o \
+	eb_can.o \
+	eb_json.o
+
+ccflags-y := -I$(src)/include
