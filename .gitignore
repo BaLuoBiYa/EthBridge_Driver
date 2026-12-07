@@ -1,6 +1,7 @@
 # Fixed build output directory & generated clangd compilation database
 /build/
 /compile_commands.json
+/.cache/
 
 # Linux kbuild artifacts (in case of in-tree build)
 *.o
