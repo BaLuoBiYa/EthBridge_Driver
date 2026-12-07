@@ -11,6 +11,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `ebctl %s — EthBridge gateway control CLI
 
 Usage:
+  ebctl scan [-timeout <ms>] [-attach] [-hb <ms>] <ethX>
   ebctl attach [-hb <ms>] <ethX> <MAC>
   ebctl detach <MAC>
   ebctl ls
@@ -28,6 +29,8 @@ func main() {
 
 	var err error
 	switch os.Args[1] {
+	case "scan":
+		err = cmdScan(os.Args[2:])
 	case "attach":
 		err = cmdAttach(os.Args[2:])
 	case "detach":
