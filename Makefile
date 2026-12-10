@@ -3,16 +3,19 @@
 PACKAGE_NAME    := ethbridge
 PACKAGE_VERSION := 0.1.0
 
-ROOT_DIR  := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-BUILD_DIR ?= $(ROOT_DIR)/build
-DRV_BUILD := $(BUILD_DIR)/driver
+ROOT_DIR    := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+BUILD_DIR   ?= $(ROOT_DIR)/build
+DRV_BUILD   := $(BUILD_DIR)/driver
+RELEASE_DIR ?= $(BUILD_DIR)/release
+FW_DIR      ?= $(abspath $(ROOT_DIR)/../Firmware)
+OBJCOPY     ?= arm-none-eabi-objcopy
 
 KDIR ?= /home/luo/Project/linux
 GO   ?= /opt/go/latest/bin/go
 
 DKMS_SRC := /usr/src/$(PACKAGE_NAME)-$(PACKAGE_VERSION)
 
-.PHONY: all driver modules host ebctl compile_commands clean dkms-install dkms-uninstall
+.PHONY: all driver modules host ebctl compile_commands clean dkms-install dkms-uninstall deb deb-arm64 firmware-bin release
 
 all: driver host
 
@@ -50,3 +53,22 @@ dkms-uninstall:
 	rm -rf $(DKMS_SRC)
 	rm -f /etc/udev/rules.d/99-ethbridge.rules
 	-udevadm control --reload-rules
+
+deb:
+	DEB_ARCH="$(DEB_ARCH)" bash $(ROOT_DIR)/tools/package_deb.sh "$(RELEASE_DIR)"
+
+deb-arm64:
+	DEB_ARCH=arm64 bash $(ROOT_DIR)/tools/package_deb.sh "$(RELEASE_DIR)"
+
+firmware-bin:
+	mkdir -p $(RELEASE_DIR)
+	cd $(FW_DIR) && cargo build -p Firmware --release --features standalone
+	$(OBJCOPY) -O binary \
+		$(FW_DIR)/target/thumbv8m.main-none-eabihf/release/Firmware \
+		$(RELEASE_DIR)/$(PACKAGE_NAME)-firmware-v$(PACKAGE_VERSION)-standalone.bin
+
+release: deb firmware-bin
+	cd $(RELEASE_DIR) && sha256sum \
+		$(PACKAGE_NAME)-dkms_$(PACKAGE_VERSION)_$$(dpkg --print-architecture).deb \
+		$(PACKAGE_NAME)-firmware-v$(PACKAGE_VERSION)-standalone.bin > SHA256SUMS
+	ls -lh $(RELEASE_DIR)

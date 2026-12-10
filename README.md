@@ -1,5 +1,7 @@
 # EthBridge Driver & CLI
 
+> 发布与版本说明：[EthBridge Release Wiki](https://wiki.qryy.fun/zh/finished/ethbridge/release)
+
 ## 依赖
 
 - Linux 内核头文件 / 源码树（默认 `KDIR=/home/luo/Project/linux`）
