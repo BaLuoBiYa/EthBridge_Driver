@@ -1,5 +1,5 @@
 # EthBridge udev rules
 # Permissions and stable by-mac symlinks for /dev/ttyEB* devices.
 
-KERNEL=="ttyEB[0-9]*", SUBSYSTEM=="tty", MODE="0660", GROUP="dialout"
+KERNEL=="ttyEB[0-9]*", SUBSYSTEM=="tty", MODE="0660", GROUP="dialout", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
 KERNEL=="ttyEB[0-9]*", SUBSYSTEM=="tty", ATTR{mac}=="?*", ATTR{ch_name}=="?*", SYMLINK+="ethbridge/by-mac/$attr{mac}/$attr{ch_name}"

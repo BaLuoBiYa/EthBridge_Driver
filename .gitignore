@@ -32,3 +32,4 @@ host/ebctl
 .DS_Store
 
 !go.mod
+tools/*/results
