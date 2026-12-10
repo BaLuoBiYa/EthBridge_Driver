@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 )
@@ -34,9 +35,10 @@ type applyWatchdogConfig struct {
 }
 
 type applyChannelConfig struct {
-	Channel string          `json:"channel"`
-	State   string          `json:"state"`
-	Setting json.RawMessage `json:"setting"`
+	Channel    string          `json:"channel"`
+	DevicePath string          `json:"device_path"`
+	State      string          `json:"state"`
+	Setting    json.RawMessage `json:"setting"`
 }
 
 func encodeChannelState(state string) ([]byte, error) {
@@ -130,6 +132,47 @@ func ensureAttached(c *ebClient, ifindex uint32, mac net.HardwareAddr, hbMS uint
 	return nil, fmt.Errorf("node %s already exists but not in EB_CMD_LIST", mac)
 }
 
+func ensureDeviceSymlink(mac net.HardwareAddr, chInfo ChannelInfo, devicePath string) error {
+	devicePath = filepath.Clean(devicePath)
+	if !filepath.IsAbs(devicePath) {
+		return fmt.Errorf("device_path %q must be an absolute path", devicePath)
+	}
+	if filepath.Dir(devicePath) == "/dev" && strings.HasPrefix(filepath.Base(devicePath), "ttyEB") {
+		return fmt.Errorf("device_path %q conflicts with kernel-managed /dev/ttyEB*; use an alias path such as /dev/ethbridge/<name>", devicePath)
+	}
+	if chInfo.DevName == "" {
+		return fmt.Errorf("channel %q has no device node for device_path %q", chInfo.Name, devicePath)
+	}
+
+	target := filepath.Join("/dev", chInfo.DevName)
+	byMac := filepath.Join("/dev/ethbridge/by-mac", strings.ToLower(mac.String()), chInfo.Name)
+	if _, err := os.Lstat(byMac); err == nil {
+		target = byMac
+	}
+
+	if err := os.MkdirAll(filepath.Dir(devicePath), 0o755); err != nil {
+		return fmt.Errorf("mkdir %s: %w", filepath.Dir(devicePath), err)
+	}
+	if fi, err := os.Lstat(devicePath); err == nil {
+		if fi.Mode()&os.ModeSymlink == 0 {
+			return fmt.Errorf("device_path %q already exists and is not a symlink", devicePath)
+		}
+		if cur, err := os.Readlink(devicePath); err == nil && cur == target {
+			return nil
+		}
+		if err := os.Remove(devicePath); err != nil {
+			return fmt.Errorf("remove old symlink %s: %w", devicePath, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+
+	if err := os.Symlink(target, devicePath); err != nil {
+		return fmt.Errorf("symlink %s -> %s: %w", devicePath, target, err)
+	}
+	return nil
+}
+
 func applyNode(c *ebClient, ifindex uint32, timeoutMS uint32, retries uint8, cfg applyNodeConfig) error {
 	mac, err := parseMAC(cfg.NodeMAC)
 	if err != nil {
@@ -141,15 +184,22 @@ func applyNode(c *ebClient, ifindex uint32, timeoutMS uint32, retries uint8, cfg
 		return fmt.Errorf("attach %s: %w", mac, err)
 	}
 
-	chMap := make(map[string]uint8, len(nodeInfo.Channels))
+	chMap := make(map[string]ChannelInfo, len(nodeInfo.Channels))
 	for _, ch := range nodeInfo.Channels {
-		chMap[ch.Name] = ch.ID
+		chMap[ch.Name] = ch
 	}
 
 	for _, ch := range cfg.Channels {
-		chID, ok := chMap[ch.Channel]
+		chInfo, ok := chMap[ch.Channel]
 		if !ok {
 			return fmt.Errorf("node %s: channel %q not found", mac, ch.Channel)
+		}
+		chID := chInfo.ID
+
+		if ch.DevicePath != "" {
+			if err := ensureDeviceSymlink(mac, chInfo, ch.DevicePath); err != nil {
+				return fmt.Errorf("node %s ch %s: %w", mac, ch.Channel, err)
+			}
 		}
 
 		if len(ch.Setting) > 0 && !bytes.Equal(bytes.TrimSpace(ch.Setting), []byte("null")) {

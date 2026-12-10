@@ -1,5 +1,5 @@
 # EthBridge udev rules
-# Provides stable permissions / symlinks for /dev/ttyEB* and ebcan* devices.
-# Refine attribute matches once M3 (eb_tty.c) and M4 (eb_can.c) expose device properties.
+# Permissions and stable by-mac symlinks for /dev/ttyEB* devices.
 
 KERNEL=="ttyEB[0-9]*", SUBSYSTEM=="tty", MODE="0660", GROUP="dialout"
+KERNEL=="ttyEB[0-9]*", SUBSYSTEM=="tty", ATTR{mac}=="?*", ATTR{ch_name}=="?*", SYMLINK+="ethbridge/by-mac/$attr{mac}/$attr{ch_name}"

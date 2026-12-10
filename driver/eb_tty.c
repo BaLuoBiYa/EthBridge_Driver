@@ -3,6 +3,7 @@
  * EthBridge RS-485 -> tty_driver / tty_port bridge (/dev/ttyEB*).
  */
 
+#include <linux/device.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
 #include <linux/kfifo.h>
@@ -32,6 +33,7 @@ struct eb_tty_port {
 	u8 ch_id;
 	unsigned int minor;
 	bool disconnected;
+	char ch_name[EB_MAX_NAME_LEN];
 
 	/* Cached serial settings (protected by node->cfg_lock) */
 	u32 baud_rate;
@@ -54,6 +56,49 @@ struct eb_tty_port {
 static struct tty_driver *eb_tty_driver;
 static DEFINE_MUTEX(eb_tty_lock);
 static struct eb_tty_port *eb_tty_ports[EB_TTY_MAX_MINORS];
+
+static ssize_t mac_show(struct device *dev, struct device_attribute *attr,
+			char *buf)
+{
+	struct eb_tty_port *ep = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%pM\n", ep->node->mac);
+}
+static DEVICE_ATTR_RO(mac);
+
+static ssize_t ch_id_show(struct device *dev, struct device_attribute *attr,
+			  char *buf)
+{
+	struct eb_tty_port *ep = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n", ep->ch_id);
+}
+static DEVICE_ATTR_RO(ch_id);
+
+static ssize_t ch_name_show(struct device *dev, struct device_attribute *attr,
+			    char *buf)
+{
+	struct eb_tty_port *ep = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%s\n", ep->ch_name);
+}
+static DEVICE_ATTR_RO(ch_name);
+
+static struct attribute *eb_tty_attrs[] = {
+	&dev_attr_mac.attr,
+	&dev_attr_ch_id.attr,
+	&dev_attr_ch_name.attr,
+	NULL,
+};
+
+static const struct attribute_group eb_tty_attr_group = {
+	.attrs = eb_tty_attrs,
+};
+
+static const struct attribute_group *eb_tty_attr_groups[] = {
+	&eb_tty_attr_group,
+	NULL,
+};
 
 static int eb_tty_send_cfg(struct eb_tty_port *ep, u32 baud, u8 data_bits,
 			   const char *parity, u8 stop_bits)
@@ -456,6 +501,7 @@ int eb_tty_attach_ch(struct eb_channel *ch)
 	ep->node = ch->node;
 	refcount_inc(&ep->node->refcnt);
 	ep->ch_id = ch->ch_id;
+	strscpy(ep->ch_name, ch->name, sizeof(ep->ch_name));
 	ep->baud_rate = 115200;
 	ep->data_bits = 8;
 	ep->stop_bits = 1;
@@ -479,8 +525,9 @@ int eb_tty_attach_ch(struct eb_channel *ch)
 		return -ENOSPC;
 	}
 
-	tty_dev = tty_port_register_device(&ep->port, eb_tty_driver, minor,
-					   &ch->node->netdev->dev);
+	tty_dev = tty_port_register_device_attr(&ep->port, eb_tty_driver, minor,
+						&ch->node->netdev->dev, ep,
+						eb_tty_attr_groups);
 	if (IS_ERR(tty_dev)) {
 		ret = PTR_ERR(tty_dev);
 		mutex_lock(&eb_tty_lock);

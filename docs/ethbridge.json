@@ -18,7 +18,7 @@
       "channels": [
         {
           "channel": "usart1:rs485",
-          "device_path": "/dev/ttyEB0",
+          "device_path": "/dev/ethbridge/rs485_demo",
           "alias": "示例RS485节点",
           "state": "enabled",
           "setting": {

@@ -63,9 +63,12 @@ sudo udevadm control --reload-rules
 sudo rmmod ethbridge
 ```
 
-### 设备权限
+### 设备路径与权限
 
-`/dev/ttyEB*` 由 `driver/99-ethbridge.rules` 设为 `0660 root:dialout`：
+`driver/99-ethbridge.rules` 配置：
+- `/dev/ttyEB*` 权限为 `0660 root:dialout`
+- 固定符号链接：`/dev/ethbridge/by-mac/<MAC>/<channel>`（由驱动 sysfs 属性 `mac`、`ch_id`、`ch_name` 生成）
+- `ebctl apply` 配置 `device_path`（非 `/dev/ttyEB*`）时会自动创建业务别名软链接（优先指向 `by-mac` 路径，否则指向 `/dev/ttyEB*`）
 
 ```bash
 sudo usermod -aG dialout $USER
