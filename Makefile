@@ -1,7 +1,7 @@
 # EthBridge DKMS driver & host CLI top-level Makefile
 
 PACKAGE_NAME    := ethbridge
-PACKAGE_VERSION := 0.1.0
+PACKAGE_VERSION := 0.2.0
 
 ROOT_DIR    := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 BUILD_DIR   ?= $(ROOT_DIR)/build
