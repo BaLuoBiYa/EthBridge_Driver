@@ -13,9 +13,12 @@ OBJCOPY     ?= arm-none-eabi-objcopy
 KDIR ?= /lib/modules/$(shell uname -r)/build
 GO   ?= $(shell command -v go 2>/dev/null || echo /opt/go/latest/bin/go)
 
+TEST_IFACE ?= enp0s31f6
+TEST_FLAGS ?=
+
 DKMS_SRC := /usr/src/$(PACKAGE_NAME)-$(PACKAGE_VERSION)
 
-.PHONY: all driver modules host ebctl compile_commands clean dkms-install dkms-uninstall deb deb-arm64 firmware-bin release
+.PHONY: all driver modules host ebctl ebtest test compile_commands clean dkms-install dkms-uninstall deb deb-amd64 deb-arm64 firmware-bin release
 
 all: driver host
 
@@ -37,6 +40,13 @@ compile_commands:
 host ebctl:
 	mkdir -p $(BUILD_DIR)
 	cd host && CGO_ENABLED=0 $(GO) build -o $(BUILD_DIR)/ebctl .
+
+ebtest:
+	mkdir -p $(BUILD_DIR)
+	cd tools/ebtest && CGO_ENABLED=0 $(GO) build -o $(BUILD_DIR)/ebtest .
+
+test: ebctl ebtest
+	$(BUILD_DIR)/ebtest -i $(TEST_IFACE) $(TEST_FLAGS)
 
 clean:
 	$(MAKE) -C driver KDIR=$(KDIR) BUILD_DIR=$(DRV_BUILD) clean
@@ -61,6 +71,9 @@ dkms-uninstall:
 deb:
 	DEB_ARCH="$(DEB_ARCH)" GO="$(GO)" bash $(ROOT_DIR)/tools/package_deb.sh "$(RELEASE_DIR)"
 
+deb-amd64:
+	DEB_ARCH=amd64 GO="$(GO)" bash $(ROOT_DIR)/tools/package_deb.sh "$(RELEASE_DIR)"
+
 deb-arm64:
 	DEB_ARCH=arm64 GO="$(GO)" bash $(ROOT_DIR)/tools/package_deb.sh "$(RELEASE_DIR)"
 
@@ -71,8 +84,9 @@ firmware-bin:
 		$(FW_DIR)/target/thumbv8m.main-none-eabihf/release/Firmware \
 		$(RELEASE_DIR)/$(PACKAGE_NAME)-firmware-v$(PACKAGE_VERSION)-standalone.bin
 
-release: deb firmware-bin
+release: deb-amd64 deb-arm64 firmware-bin
 	cd $(RELEASE_DIR) && sha256sum \
-		$(PACKAGE_NAME)-dkms_$(PACKAGE_VERSION)_$$(dpkg --print-architecture).deb \
-		$(PACKAGE_NAME)-firmware-v$(PACKAGE_VERSION)-standalone.bin > SHA256SUMS
+		$(PACKAGE_NAME)-dkms_$(PACKAGE_VERSION)_amd64.deb \
+		$(PACKAGE_NAME)-dkms_$(PACKAGE_VERSION)_arm64.deb \
+		$(PACKAGE_NAME)-firmware-v$(PACKAGE_VERSION)-standalone.bin > v$(PACKAGE_VERSION)-SHA256SUMS
 	ls -lh $(RELEASE_DIR)

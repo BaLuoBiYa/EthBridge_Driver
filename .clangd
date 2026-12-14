@@ -3,6 +3,7 @@ CompileFlags:
     - -mpreferred-stack-boundary=*
     - -mindirect-branch=*
     - -mindirect-branch-register
+    - -mindirect-branch-cs-prefix
     - -mfunction-return=*
     - -mrecord-mcount
     - -fconserve-stack
@@ -10,6 +11,7 @@ CompileFlags:
     - -fzero-call-used-regs=*
     - -fzero-init-padding-bits=*
     - -fasan-shadow-offset=*
+    - -fsanitize=*
     - -falign-jumps=*
     - -falign-loops=*
     - -fno-allow-store-data-races

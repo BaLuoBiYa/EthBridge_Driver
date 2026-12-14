@@ -99,29 +99,27 @@ sudo ebctl xfer [-timeout <ms>] [-retries <n>] [-no-ack] <MAC> <ch> <ctrl_hex> [
 
 ## 测试
 
-### 一键全流程功能测试
-
-`tools/test_all.py`（仅依赖 Python 3 标准库）覆盖模块加载、`scan`、`attach`/`ls`/sysfs、`xfer`、`apply` 别名软链、RS-485（`stty` 同步、`TIOCGRS485`/`TIOCSRS485`、数据面回环）、SocketCAN（Classic 1M / CAN-FD 1M+5M 配置同步与数据面回环）、可选的重启重连配置重放，以及结束后的 `detach`/`rmmod`/`dmesg` 告警检查。
+`tools/ebtest` 是纯 Go（仅依赖标准库）编写的业务运行态测试与压测工具，直接调用 `ebctl`、Linux TTY (`/dev/ttyEB*`) 与 SocketCAN (`ebcan*`)，不绕过驱动与 CLI，也不耦合内核编译环境。支持自动发现所有物理回环对（RS-485 与 CAN），未检测到物理对时自动回退单通道内部回环。
 
 ```bash
-# 基础一键测试（自动 scan，使用固件通道回环免接线验证数据面）
-sudo ./tools/test_all.py -i <ethX>
+# 编译测试工具
+make ebtest
 
-# 全量回归（先编译 + 重载模块 + 触发下位机重启验证重连与配置重放）
-sudo ./tools/test_all.py -i <ethX> --build --reload --test-reboot
+# 一键运行业务功能测试（默认网卡 enp0s31f6）
+sudo make test
 
-# 指定物理互连设备对进行实线收发测试
-sudo ./tools/test_all.py -i <ethX> --rs485-pair /dev/ttyEB0,/dev/ttyEB1 --can-pair ebcan0,ebcan1
+# 指定网卡、开启压力测试或重启重连测试
+sudo make test TEST_IFACE=enp0s31f6 TEST_FLAGS="-stress -stress-duration 60s"
+sudo ./build/ebtest -i enp0s31f6 -stress -stress-duration 30m -test-reboot
 ```
 
 常用选项：
 - `-i <iface>`：指定以太网卡名（默认 `enp0s31f6`）
 - `-m <mac>`：指定节点 MAC（默认自动通过 `ebctl scan` 发现）
-- `--build`：测试前重新编译驱动与 `ebctl`
-- `--reload`：强制重载 `build/driver/ethbridge.ko` 并在测试结束后卸载
-- `--test-reboot`：触发 `NODE_STATE=REBOOT`，验证驱动重连及 TTY/CAN 配置自动重放
-- `--no-loopback`：跳过数据面回环收发测试
-
-### RS-485 长程压力与延时测试
-
-物理回环下的长时间稳定性与链路延时分布测试见 [tools/rs485_soak/README.md](tools/rs485_soak/README.md)。
+- `-stress`：开启 RS-485 并发长程压测（含 1us 精度延时分位数统计）与 SocketCAN（Classic + FD）压测
+- `-stress-duration <dur>`：RS-485 压测时长（默认 `10s`，如 `60s`、`30m`）
+- `-stress-baud <baud>` / `-stress-freq <hz>` / `-stress-pkt <bytes>`：RS-485 压测参数（默认 `8000000` / `1000` / `17`）
+- `-stress-can-count <n>`：CAN 压测每通道对每种模式发送帧数（默认 `500`）
+- `-rs485-pair` / `-can-pair`：手动指定物理回环对，可重复传入（默认自动探测）
+- `-test-reboot`：触发 `NODE_STATE=REBOOT`，验证驱动重连及 TTY/CAN 配置自动重放
+- `-no-loopback`：跳过数据面回环收发测试
