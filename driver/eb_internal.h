@@ -120,7 +120,6 @@ void eb_xfer_node_init(struct eb_node *node);
 void eb_xfer_abort_all(struct eb_node *node);
 void eb_xfer_rx(struct eb_node *node, u8 ch_id, u16 ctrl_word, u8 status,
 		u32 seq, const void *body, size_t body_len);
-int eb_xfer_status_to_errno(u8 status);
 int eb_xfer_raw(struct eb_node *node, u8 ch_id, u16 ctrl_word,
 		const void *req_body, size_t req_len,
 		void *rsp_buf, size_t rsp_cap, size_t *rsp_len_out,
@@ -144,16 +143,10 @@ void eb_tty_on_offline(struct eb_channel *ch);
 void eb_tty_on_reconnect(struct eb_channel *ch);
 
 /* eb_can.c */
-int eb_can_init(void);
-void eb_can_exit(void);
 int eb_can_attach_ch(struct eb_channel *ch);
 void eb_can_detach_ch(struct eb_channel *ch, bool rtnl_held);
 void eb_can_rx(struct eb_channel *ch, struct sk_buff *skb);
 void eb_can_on_offline(struct eb_channel *ch);
 void eb_can_on_reconnect(struct eb_channel *ch);
-
-/* eb_json.c */
-int eb_json_fmt_rs485(char *buf, size_t len, u32 baud_rate, u8 data_bits,
-		      const char *parity, u8 stop_bits);
 
 #endif /* _EB_INTERNAL_H */

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 
-KDIR      ?= /home/luo/Project/linux
+KDIR      ?= /lib/modules/$(shell uname -r)/build
 SRC_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 BUILD_DIR ?= $(abspath $(SRC_DIR)/../build/driver)
 

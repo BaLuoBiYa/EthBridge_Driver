@@ -13,30 +13,14 @@ STAGE_DIR="$ROOT_DIR/build/deb-stage/${DEB_NAME}_${PKG_VER}_${ARCH}"
 DEB_FILE="$OUT_DIR/${DEB_NAME}_${PKG_VER}_${ARCH}.deb"
 EBCTL_BIN="$ROOT_DIR/build/ebctl-${ARCH}"
 
-GO_BIN="${GO:-}"
-if [[ -z "$GO_BIN" ]]; then
-    if [[ -x /opt/go/latest/bin/go ]]; then
-        GO_BIN="/opt/go/latest/bin/go"
-    elif command -v go >/dev/null 2>&1; then
-        GO_BIN="$(command -v go)"
-    fi
-fi
+GO_BIN="${GO:-$(command -v go || echo /opt/go/latest/bin/go)}"
+[[ -x "$GO_BIN" ]] || { echo "ERROR: go compiler not found (set GO=...)" >&2; exit 1; }
 
-if [[ -n "$GO_BIN" ]]; then
-    echo "[*] Building static ebctl for linux/${ARCH} using $GO_BIN..."
-    mkdir -p "$ROOT_DIR/build"
-    (cd "$ROOT_DIR/host" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" "$GO_BIN" build -o "$EBCTL_BIN" .)
-    if [[ "$ARCH" == "$HOST_ARCH" ]]; then
-        cp -f "$EBCTL_BIN" "$ROOT_DIR/build/ebctl"
-    fi
-elif [[ "$ARCH" == "$HOST_ARCH" && -x "$ROOT_DIR/build/ebctl" ]]; then
-    echo "[*] Reusing existing static ebctl at $ROOT_DIR/build/ebctl"
-    EBCTL_BIN="$ROOT_DIR/build/ebctl"
-elif [[ -x "$EBCTL_BIN" ]]; then
-    echo "[*] Reusing existing static ebctl at $EBCTL_BIN"
-else
-    echo "ERROR: go compiler not found and $EBCTL_BIN does not exist" >&2
-    exit 1
+echo "[*] Building static ebctl for linux/${ARCH} using $GO_BIN..."
+mkdir -p "$ROOT_DIR/build"
+(cd "$ROOT_DIR/host" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" "$GO_BIN" build -o "$EBCTL_BIN" .)
+if [[ "$ARCH" == "$HOST_ARCH" ]]; then
+    cp -f "$EBCTL_BIN" "$ROOT_DIR/build/ebctl"
 fi
 
 echo "[*] Preparing deb staging directory: $STAGE_DIR"

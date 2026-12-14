@@ -10,7 +10,7 @@
 
 #include "eb_internal.h"
 
-int eb_xfer_status_to_errno(u8 status)
+static int eb_xfer_status_to_errno(u8 status)
 {
 	switch (status) {
 	case EB_STATUS_OK:

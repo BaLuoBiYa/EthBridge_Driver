@@ -22,6 +22,7 @@
 
 LIST_HEAD(eb_nodes);
 DEFINE_MUTEX(eb_nodes_lock);
+static struct workqueue_struct *eb_wq;
 
 static void eb_node_free_rcu(struct rcu_head *rcu)
 {
@@ -183,7 +184,7 @@ static void eb_handle_evt(struct eb_node *node, u8 ch_id, u16 ctrl_word,
 			    "ethbridge: node %pM boot event (seq=%u)\n",
 			    node->mac, seq);
 		if (!READ_ONCE(node->detaching))
-			mod_delayed_work(system_wq, &node->hb_work, 0);
+			mod_delayed_work(eb_wq, &node->hb_work, 0);
 		break;
 	case EB_EVT_NODE_STATE:
 		if (body_len >= 3)
@@ -554,8 +555,8 @@ static void eb_hb_work_fn(struct work_struct *work)
 
 reschedule:
 	if (!READ_ONCE(node->detaching))
-		schedule_delayed_work(&node->hb_work,
-				      msecs_to_jiffies(node->hb_interval_ms));
+		queue_delayed_work(eb_wq, &node->hb_work,
+				   msecs_to_jiffies(node->hb_interval_ms));
 }
 
 static void eb_node_teardown(struct eb_node *node, bool rtnl_held)
@@ -661,8 +662,8 @@ int eb_node_attach(int ifindex, const u8 mac[ETH_ALEN], u32 hb_interval_ms,
 			goto err_detach;
 	}
 
-	schedule_delayed_work(&node->hb_work,
-			      msecs_to_jiffies(node->hb_interval_ms));
+	queue_delayed_work(eb_wq, &node->hb_work,
+			   msecs_to_jiffies(node->hb_interval_ms));
 
 	netdev_info(
 		dev,
@@ -726,7 +727,7 @@ static int eb_netdev_event(struct notifier_block *nb, unsigned long event,
 		rcu_read_lock();
 		list_for_each_entry_rcu(node, &eb_nodes, list) {
 			if (node->netdev == dev && !READ_ONCE(node->detaching))
-				mod_delayed_work(system_wq, &node->hb_work, 0);
+				mod_delayed_work(eb_wq, &node->hb_work, 0);
 		}
 		rcu_read_unlock();
 		break;
@@ -767,13 +768,13 @@ static int __init eb_init(void)
 {
 	int ret;
 
+	eb_wq = alloc_workqueue("ethbridge", 0, 0);
+	if (!eb_wq)
+		return -ENOMEM;
+
 	ret = eb_tty_init();
 	if (ret)
-		return ret;
-
-	ret = eb_can_init();
-	if (ret)
-		goto err_tty;
+		goto err_wq;
 
 	dev_add_pack(&eb_pt_high);
 	dev_add_pack(&eb_pt_norm);
@@ -797,9 +798,9 @@ err_pack:
 	dev_remove_pack(&eb_pt_norm);
 	dev_remove_pack(&eb_pt_high);
 	synchronize_net();
-	eb_can_exit();
-err_tty:
 	eb_tty_exit();
+err_wq:
+	destroy_workqueue(eb_wq);
 	return ret;
 }
 
@@ -830,7 +831,7 @@ static void __exit eb_exit(void)
 	}
 
 	rcu_barrier();
-	eb_can_exit();
+	destroy_workqueue(eb_wq);
 	eb_tty_exit();
 
 	pr_info(EB_DRV_NAME ": unloaded\n");

@@ -10,8 +10,8 @@ RELEASE_DIR ?= $(BUILD_DIR)/release
 FW_DIR      ?= $(abspath $(ROOT_DIR)/../Firmware)
 OBJCOPY     ?= arm-none-eabi-objcopy
 
-KDIR ?= /home/luo/Project/linux
-GO   ?= /opt/go/latest/bin/go
+KDIR ?= /lib/modules/$(shell uname -r)/build
+GO   ?= $(shell command -v go 2>/dev/null || echo /opt/go/latest/bin/go)
 
 DKMS_SRC := /usr/src/$(PACKAGE_NAME)-$(PACKAGE_VERSION)
 
@@ -24,9 +24,13 @@ driver modules:
 	@$(MAKE) --no-print-directory compile_commands
 
 compile_commands:
-	@if [ -f "$(KDIR)/scripts/clang-tools/gen_compile_commands.py" ] && [ -d "$(DRV_BUILD)" ]; then \
-		python3 "$(KDIR)/scripts/clang-tools/gen_compile_commands.py" \
-			-d "$(DRV_BUILD)" -o "$(ROOT_DIR)/compile_commands.json"; \
+	@GEN_CC=""; \
+	for p in "$(KDIR)/scripts/clang-tools/gen_compile_commands.py" \
+	         "$(KDIR)/source/scripts/clang-tools/gen_compile_commands.py"; do \
+		if [ -f "$$p" ]; then GEN_CC="$$p"; break; fi; \
+	done; \
+	if [ -n "$$GEN_CC" ] && [ -d "$(DRV_BUILD)" ]; then \
+		python3 "$$GEN_CC" -d "$(DRV_BUILD)" -o "$(ROOT_DIR)/compile_commands.json"; \
 		ln -sf "$(ROOT_DIR)/compile_commands.json" "$(BUILD_DIR)/compile_commands.json"; \
 	fi
 
@@ -55,10 +59,10 @@ dkms-uninstall:
 	-udevadm control --reload-rules
 
 deb:
-	DEB_ARCH="$(DEB_ARCH)" bash $(ROOT_DIR)/tools/package_deb.sh "$(RELEASE_DIR)"
+	DEB_ARCH="$(DEB_ARCH)" GO="$(GO)" bash $(ROOT_DIR)/tools/package_deb.sh "$(RELEASE_DIR)"
 
 deb-arm64:
-	DEB_ARCH=arm64 bash $(ROOT_DIR)/tools/package_deb.sh "$(RELEASE_DIR)"
+	DEB_ARCH=arm64 GO="$(GO)" bash $(ROOT_DIR)/tools/package_deb.sh "$(RELEASE_DIR)"
 
 firmware-bin:
 	mkdir -p $(RELEASE_DIR)

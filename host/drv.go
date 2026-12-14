@@ -55,8 +55,6 @@ const (
 	ebStatusOK = 0x00
 )
 
-var errNotImplemented = errors.New("not implemented yet")
-
 var ebStatusNames = [...]string{
 	0x00: "STATUS_OK",
 	0x01: "ERR_BAD_FRAME",

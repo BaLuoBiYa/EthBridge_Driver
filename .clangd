@@ -17,6 +17,11 @@ CompileFlags:
     - -mskip-rax-setup
     - -maccumulate-outgoing-args
     - -mharden-sls=*
+    - -mabi=*
+    - -mstack-protector-guard=*
+    - -mstack-protector-guard-reg=*
+    - -mstack-protector-guard-offset=*
+    - -fno-builtin-wcslen
     - -Wno-packed-not-aligned
     - -Wno-stringop-truncation
     - -Wno-stringop-overflow

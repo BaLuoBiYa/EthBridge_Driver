@@ -4,9 +4,9 @@
 
 ## 依赖
 
-- Linux 内核头文件 / 源码树（默认 `KDIR=/home/luo/Project/linux`）
+- Linux 内核头文件 / 源码树（默认 `KDIR=/lib/modules/$(uname -r)/build`）
 - `make`、`gcc`、`python3`
-- Go >= 1.25（默认 `GO=/opt/go/latest/bin/go`）
+- Go >= 1.25（默认使用 `PATH` 中的 `go`，或通过 `GO=` 指定）
 - `dkms`（可选，用于 DKMS 部署）
 
 ## 编译
@@ -96,3 +96,32 @@ sudo ebctl apply <ethbridge.json>
 # 透传控制帧
 sudo ebctl xfer [-timeout <ms>] [-retries <n>] [-no-ack] <MAC> <ch> <ctrl_hex> [json|hex]
 ```
+
+## 测试
+
+### 一键全流程功能测试
+
+`tools/test_all.py`（仅依赖 Python 3 标准库）覆盖模块加载、`scan`、`attach`/`ls`/sysfs、`xfer`、`apply` 别名软链、RS-485（`stty` 同步、`TIOCGRS485`/`TIOCSRS485`、数据面回环）、SocketCAN（Classic 1M / CAN-FD 1M+5M 配置同步与数据面回环）、可选的重启重连配置重放，以及结束后的 `detach`/`rmmod`/`dmesg` 告警检查。
+
+```bash
+# 基础一键测试（自动 scan，使用固件通道回环免接线验证数据面）
+sudo ./tools/test_all.py -i <ethX>
+
+# 全量回归（先编译 + 重载模块 + 触发下位机重启验证重连与配置重放）
+sudo ./tools/test_all.py -i <ethX> --build --reload --test-reboot
+
+# 指定物理互连设备对进行实线收发测试
+sudo ./tools/test_all.py -i <ethX> --rs485-pair /dev/ttyEB0,/dev/ttyEB1 --can-pair ebcan0,ebcan1
+```
+
+常用选项：
+- `-i <iface>`：指定以太网卡名（默认 `enp0s31f6`）
+- `-m <mac>`：指定节点 MAC（默认自动通过 `ebctl scan` 发现）
+- `--build`：测试前重新编译驱动与 `ebctl`
+- `--reload`：强制重载 `build/driver/ethbridge.ko` 并在测试结束后卸载
+- `--test-reboot`：触发 `NODE_STATE=REBOOT`，验证驱动重连及 TTY/CAN 配置自动重放
+- `--no-loopback`：跳过数据面回环收发测试
+
+### RS-485 长程压力与延时测试
+
+物理回环下的长时间稳定性与链路延时分布测试见 [tools/rs485_soak/README.md](tools/rs485_soak/README.md)。

@@ -17,7 +17,6 @@ Usage:
   ebctl ls
   ebctl apply <ethbridge.json>
   ebctl xfer [-timeout <ms>] [-retries <n>] [-no-ack] <MAC> <ch> <ctrl_hex> [json|hex]
-  ebctl ota <MAC> <firmware.img>  (not implemented yet)
 `, version)
 }
 
@@ -39,8 +38,6 @@ func main() {
 		err = cmdList(os.Args[2:])
 	case "apply":
 		err = cmdApply(os.Args[2:])
-	case "ota":
-		err = cmdOTA(os.Args[2:])
 	case "xfer":
 		err = cmdXfer(os.Args[2:])
 	case "-h", "--help", "help":

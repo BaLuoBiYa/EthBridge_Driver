@@ -26,7 +26,6 @@
 #define EB_TTY_TX_BUF_SIZE 4096
 #define EB_TTY_MIN_BAUD 1200
 #define EB_TTY_MAX_BAUD 20000000
-#define EB_TTY_JSON_BUF_SIZE 128
 
 struct eb_tty_port {
 	struct eb_node *node;
@@ -35,12 +34,8 @@ struct eb_tty_port {
 	bool disconnected;
 	char ch_name[EB_MAX_NAME_LEN];
 
-	/* Cached serial settings (protected by node->cfg_lock) */
-	u32 baud_rate;
-	u8 data_bits;
-	u8 stop_bits;
-	const char *parity;
-	bool termios_configured;
+	/* Protected by node->cfg_lock */
+	bool cfg_synced;
 
 	/* TX ring buffer & bottom-half sender */
 	spinlock_t tx_lock;
@@ -100,19 +95,26 @@ static const struct attribute_group *eb_tty_attr_groups[] = {
 	NULL,
 };
 
-static int eb_tty_send_cfg(struct eb_tty_port *ep, u32 baud, u8 data_bits,
-			   const char *parity, u8 stop_bits)
+static int eb_tty_send_termios(struct eb_tty_port *ep, const struct ktermios *t)
 {
-	char json[EB_TTY_JSON_BUF_SIZE];
-	int len;
+	u32 baud = tty_termios_baud_rate(t);
+	u8 data_bits = ((t->c_cflag & CSIZE) == CS7) ? 7 : 8;
+	const char *parity = (t->c_cflag & PARENB) ?
+				     ((t->c_cflag & PARODD) ? "odd" : "even") :
+				     "none";
+	u8 stop_bits = (t->c_cflag & CSTOPB) ? 2 : 1;
+	char json[128];
+	int n;
 
-	len = eb_json_fmt_rs485(json, sizeof(json), baud, data_bits, parity,
-				stop_bits);
-	if (len < 0)
-		return len;
+	n = snprintf(
+		json, sizeof(json),
+		"{\"baud_rate\":%u,\"data_bits\":%u,\"parity\":\"%s\",\"stop_bits\":%u}",
+		baud, data_bits, parity, stop_bits);
+	if (n < 0 || (size_t)n >= sizeof(json))
+		return -ENOSPC;
 
 	return eb_xfer(ep->node, ep->ch_id, EB_CTRL_CFG_SETTING_SET, json,
-		       (size_t)len, NULL, 0, NULL, EB_DEFAULT_XFER_TIMEOUT_MS,
+		       (size_t)n, NULL, 0, NULL, EB_DEFAULT_XFER_TIMEOUT_MS,
 		       EB_DEFAULT_XFER_RETRIES);
 }
 
@@ -327,10 +329,6 @@ static void eb_tty_set_termios(struct tty_struct *tty,
 	struct eb_tty_port *ep = tty->driver_data;
 	struct ktermios *termios = &tty->termios;
 	u32 baud;
-	u8 data_bits;
-	u8 stop_bits;
-	const char *parity;
-	bool changed;
 	int ret;
 
 	if (!ep || READ_ONCE(ep->disconnected))
@@ -340,53 +338,28 @@ static void eb_tty_set_termios(struct tty_struct *tty,
 	termios->c_cflag &= ~(CMSPAR | CRTSCTS);
 
 	baud = tty_termios_baud_rate(termios);
-	if (!baud) {
-		baud = ep->baud_rate;
-	} else {
-		baud = clamp_t(u32, baud, EB_TTY_MIN_BAUD, EB_TTY_MAX_BAUD);
-		tty_termios_encode_baud_rate(termios, baud, baud);
-	}
+	if (!baud)
+		baud = old ? tty_termios_baud_rate(old) : 115200;
+	baud = clamp_t(u32, baud, EB_TTY_MIN_BAUD, EB_TTY_MAX_BAUD);
+	tty_termios_encode_baud_rate(termios, baud, baud);
 
-	switch (C_CSIZE(tty)) {
-	case CS7:
-		data_bits = 7;
-		break;
-	case CS8:
-		data_bits = 8;
-		break;
-	default:
-		data_bits = 8;
+	if ((termios->c_cflag & CSIZE) != CS7 &&
+	    (termios->c_cflag & CSIZE) != CS8) {
 		termios->c_cflag &= ~CSIZE;
 		termios->c_cflag |= CS8;
-		break;
 	}
 
-	if (C_PARENB(tty))
-		parity = C_PARODD(tty) ? "odd" : "even";
-	else
-		parity = "none";
-
-	stop_bits = C_CSTOPB(tty) ? 2 : 1;
-
 	mutex_lock(&ep->node->cfg_lock);
-	changed = !ep->termios_configured || ep->baud_rate != baud ||
-		  ep->data_bits != data_bits || ep->stop_bits != stop_bits ||
-		  strcmp(ep->parity, parity) != 0;
-
-	ep->baud_rate = baud;
-	ep->data_bits = data_bits;
-	ep->stop_bits = stop_bits;
-	ep->parity = parity;
-	ep->termios_configured = true;
-
-	if (changed && READ_ONCE(ep->node->online)) {
-		ret = eb_tty_send_cfg(ep, baud, data_bits, parity, stop_bits);
+	if ((!ep->cfg_synced || !old || tty_termios_hw_change(termios, old)) &&
+	    READ_ONCE(ep->node->online)) {
+		ret = eb_tty_send_termios(ep, termios);
 		if (ret)
 			netdev_warn(
 				ep->node->netdev,
 				"ethbridge: ttyEB%u set_termios failed: %d\n",
 				ep->minor, ret);
 	}
+	ep->cfg_synced = true;
 	mutex_unlock(&ep->node->cfg_lock);
 }
 
@@ -401,15 +374,7 @@ static int eb_tty_ioctl(struct tty_struct *tty, unsigned int cmd,
 
 	switch (cmd) {
 	case TIOCGRS485:
-		memset(&rs485, 0, sizeof(rs485));
-		rs485.flags = SER_RS485_ENABLED;
-		if (copy_to_user((void __user *)arg, &rs485, sizeof(rs485)))
-			return -EFAULT;
-		return 0;
-
 	case TIOCSRS485:
-		if (copy_from_user(&rs485, (void __user *)arg, sizeof(rs485)))
-			return -EFAULT;
 		memset(&rs485, 0, sizeof(rs485));
 		rs485.flags = SER_RS485_ENABLED;
 		if (copy_to_user((void __user *)arg, &rs485, sizeof(rs485)))
@@ -502,10 +467,6 @@ int eb_tty_attach_ch(struct eb_channel *ch)
 	refcount_inc(&ep->node->refcnt);
 	ep->ch_id = ch->ch_id;
 	strscpy(ep->ch_name, ch->name, sizeof(ep->ch_name));
-	ep->baud_rate = 115200;
-	ep->data_bits = 8;
-	ep->stop_bits = 1;
-	ep->parity = "none";
 
 	spin_lock_init(&ep->tx_lock);
 	INIT_WORK(&ep->tx_work, eb_tty_tx_work_fn);
@@ -617,6 +578,8 @@ void eb_tty_on_offline(struct eb_channel *ch)
 void eb_tty_on_reconnect(struct eb_channel *ch)
 {
 	struct eb_tty_port *ep = READ_ONCE(ch->priv);
+	struct tty_struct *tty;
+	struct ktermios kt;
 	int ret;
 
 	if (!ep || READ_ONCE(ep->disconnected))
@@ -625,10 +588,18 @@ void eb_tty_on_reconnect(struct eb_channel *ch)
 	if (!tty_port_initialized(&ep->port))
 		return;
 
+	tty = tty_port_tty_get(&ep->port);
+	if (!tty)
+		return;
+
+	down_read(&tty->termios_rwsem);
+	kt = tty->termios;
+	up_read(&tty->termios_rwsem);
+	tty_kref_put(tty);
+
 	mutex_lock(&ep->node->cfg_lock);
-	if (ep->termios_configured) {
-		ret = eb_tty_send_cfg(ep, ep->baud_rate, ep->data_bits,
-				      ep->parity, ep->stop_bits);
+	if (ep->cfg_synced) {
+		ret = eb_tty_send_termios(ep, &kt);
 		if (ret)
 			netdev_warn(
 				ep->node->netdev,

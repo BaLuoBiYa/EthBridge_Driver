@@ -7,7 +7,6 @@ ethbridge-y := \
 	eb_xfer.o \
 	eb_genl.o \
 	eb_tty.o \
-	eb_can.o \
-	eb_json.o
+	eb_can.o
 
 ccflags-y := -I$(src)/include

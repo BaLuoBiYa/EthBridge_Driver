@@ -41,22 +41,21 @@ flowchart LR
 ```text
 EthBridge/
 ├── Firmware/                  # 现有 STM32H563 Rust 固件
-├── driver/                    # Linux 内核驱动 ethbridge.ko（6 个核心 C 文件）
+├── driver/                    # Linux 内核驱动 ethbridge.ko（5 个核心 C 文件）
 │   ├── Kbuild / Makefile / 99-ethbridge.rules
 │   ├── include/uapi/linux/ethbridge.h   # Generic Netlink 4 条命令定义
 │   ├── ethbridge_proto.h                # 帧结构（__le16/__le32 + static_assert）
 │   ├── eb_main.c              # 模块入口、rx/tx、节点生命周期、心跳与重连
 │   ├── eb_xfer.c              # 统一 seq 分配、pending 表、超时重传
 │   ├── eb_genl.c              # Generic Netlink 族 "ethbridge"
-│   ├── eb_tty.c               # RS-485 → tty_driver / tty_port
-│   ├── eb_can.c               # CAN/FDCAN → candev
-│   └── eb_json.c              # 极简 snprintf JSON 生成器（只写不读）
+│   ├── eb_tty.c               # RS-485 → tty_driver / tty_port（内联 JSON）
+│   └── eb_can.c               # CAN/FDCAN → candev（内联 JSON）
 └── host/                      # Go 单二进制 ebctl（4 个核心 Go 文件）
     ├── go.mod                 # 唯一外部依赖：github.com/mdlayher/genetlink
     ├── main.go                # stdlib flag + 6 个子命令入口
     ├── drv.go                 # Generic Netlink 封装
-    ├── apply.go               # ethbridge.json 解析、attach + 批量 XFER 下发
-    └── ota.go                 # MBIH 校验 + 擦除/写入/幂等重传/激活/回连确认
+    ├── scan.go                # Raw socket 广播扫描在线节点与自动挂载
+    └── apply.go               # ethbridge.json 解析、attach + 批量 XFER 下发
 
 ```
 
@@ -89,7 +88,7 @@ EthBridge/
 
 
 * **RS-485 → tty（`eb_tty.c`）**：
-* 全局 `ttyEB` 驱动，创建时默认 `115200 8N1`；`set_termios` 通过 `eb_json.c` 生成增量 JSON 下发 `0x1201`。
+* 全局 `ttyEB` 驱动，创建时默认 `115200 8N1`；`set_termios` 直接内联生成 JSON 下发 `0x1201`。
 * 写路径采用 4 KiB `kfifo` + `tx_work` 按 `1494B` 分片发送；实现 `chars_in_buffer()` 保证 `tcdrain()` 语义；`TIOCGRS485/TIOCSRS485` 固定上报 `SER_RS485_ENABLED`。
 
 
@@ -115,14 +114,16 @@ EthBridge/
 
 | 命令 | 说明 |
 | --- | --- |
+| `ebctl scan [-timeout <ms>] [-attach] [-hb <ms>] <ethX>` | 广播扫描指定网卡上的在线节点，可选自动挂载 |
 | `ebctl attach <ethX> <MAC>` | 挂载节点并创建 `/dev/ttyEB*` 与 `ebcan*` |
 | `ebctl detach <MAC>` | 卸载节点及通道设备 |
 | `ebctl ls` | 打印所有已挂载节点状态、固件版本、RTT 及通道设备名映射 |
 | `ebctl apply <ethbridge.json>` | 解析配置 → 自动 `attach` → 按序 `XFER` 下发 `CFG_SETTING` / `CH_STATE` / `WATCHDOG` / `NODE_STATE=RUN` |
-| `ebctl ota <MAC> <firmware.img>` | 执行完整 OTA 升级并等待重连确认 |
 | `ebctl xfer <MAC> <ch> <ctrl_hex> [json|hex]` | 万能调试透传（覆盖 `reboot`、`estop`、`cfg get`、`bus_recover` 等所有原语） |
 
-### 3.2 OTA 流程（`ota.go`）
+> 注：OTA 子命令暂未实现，后续按下方 3.2 节流程补齐。
+
+### 3.2 OTA 流程（规划中，暂未实现）
 
 1. **本地校验**：解析 `MBIH` 头（magic `0x4842494D`、`image_size % 16 == 0`、`≤ 487 KiB`、`image_crc32`、`hdr_crc32`）及向量表范围。
 2. **分段擦除**：`XFER(CFG_BLOCK ERASE)` 按 `64 KiB` 分段擦除，`timeout_ms = 3000`。
@@ -138,5 +139,5 @@ EthBridge/
 | --- | --- | --- | --- |
 | **M1 驱动骨架 + `XFER**` | 3 天 | `ethbridge_proto.h`、`eb_main.c`、`eb_xfer.c`、`eb_genl.c` | `insmod` 后可挂载真机，心跳正常、拔插网线自动重连；`rmmod` 在 `virtme-ng`（KASAN/KMEMLEAK）下无泄漏 |
 | **M2 `ebctl` 全功能** | 3 天 | `main.go`、`drv.go`、`apply.go`、`ota.go` | `ebctl attach / ls / xfer` 正常读写 `NODE_INFO` 与 `CFG_SETTING`；`apply` 下发 `ethbridge.json` 成功；真机 `ota` 升级并试运行转正 |
-| **M3 RS-485 tty** | 2–3 天 | `eb_tty.c`、`eb_json.c`、`99-ethbridge.rules` | `stty -F /dev/ttyEB0 115200 parenb` 同步到固件；USB-RS485 对测收发与 `tcdrain` 正常 |
+| **M3 RS-485 tty** | 2–3 天 | `eb_tty.c`、`99-ethbridge.rules` | `stty -F /dev/ttyEB0 115200 parenb` 同步到固件；USB-RS485 对测收发与 `tcdrain` 正常 |
 | **M4 SocketCAN** | 2–3 天 | `eb_can.c` | `ip link set ebcan0 type can bitrate 1000000 dbitrate 5000000 fd on && ip link set ebcan0 up`；两路 FDCAN 互连 `cangen`/`candump` 压测无丢帧 |
