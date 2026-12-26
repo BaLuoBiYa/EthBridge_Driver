@@ -17,7 +17,7 @@
 #include "ethbridge_proto.h"
 
 #define EB_DRV_NAME			"ethbridge"
-#define EB_DRV_VERSION			"0.2.0"
+#define EB_DRV_VERSION			"0.2.1"
 
 #define EB_MAX_CHANNELS			16
 #define EB_PENDING_SLOTS		8

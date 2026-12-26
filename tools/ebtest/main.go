@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -582,11 +583,14 @@ func (r *runner) stepRS485() {
 		}
 	}
 
+	// 6.3 非 root (dialout) 兼容 IOCTL: TIOCM* 与 TIOCGSERIAL/TIOCSSERIAL
+	r.stepRS485CompatIoctls(devPath)
+
 	if r.cfg.noLoopback {
 		return
 	}
 
-	// 6.3 物理回环对发现与数据面收发
+	// 6.4 物理回环对发现与数据面收发
 	if len(r.cfg.rs485Pairs) > 0 {
 		for _, p := range r.cfg.rs485Pairs {
 			parts := strings.SplitN(p, ",", 2)
@@ -1332,8 +1336,207 @@ func maxDuration(a, b time.Duration) time.Duration {
 	return b
 }
 
+type ttyCompatIoctlResult struct {
+	EUID      int    `json:"euid"`
+	OpenErr   string `json:"open_err,omitempty"`
+	ModemErr  string `json:"modem_err,omitempty"`
+	SerialErr string `json:"serial_err,omitempty"`
+}
+
+func testTTYModemLines(fd int) error {
+	const mask = tiocmRTS | tiocmDTR
+	orig, err := ttyGetModem(fd)
+	if err != nil {
+		return fmt.Errorf("TIOCMGET: %w", err)
+	}
+	defer ttySetModem(fd, orig)
+
+	if err := ttySetModem(fd, 0); err != nil {
+		return fmt.Errorf("TIOCMSET(0): %w", err)
+	}
+	if v, err := ttyGetModem(fd); err != nil || (v&mask) != 0 {
+		return fmt.Errorf("TIOCMGET after clear: val=%#x err=%v", v, err)
+	}
+	if err := ttyBisModem(fd, tiocmRTS); err != nil {
+		return fmt.Errorf("TIOCMBIS(RTS): %w", err)
+	}
+	if v, err := ttyGetModem(fd); err != nil || (v&mask) != tiocmRTS {
+		return fmt.Errorf("TIOCMGET after BIS(RTS): val=%#x err=%v", v, err)
+	}
+	if err := ttyBisModem(fd, tiocmDTR); err != nil {
+		return fmt.Errorf("TIOCMBIS(DTR): %w", err)
+	}
+	if v, err := ttyGetModem(fd); err != nil || (v&mask) != (tiocmRTS|tiocmDTR) {
+		return fmt.Errorf("TIOCMGET after BIS(DTR): val=%#x err=%v", v, err)
+	}
+	if err := ttyBicModem(fd, tiocmRTS); err != nil {
+		return fmt.Errorf("TIOCMBIC(RTS): %w", err)
+	}
+	if v, err := ttyGetModem(fd); err != nil || (v&mask) != tiocmDTR {
+		return fmt.Errorf("TIOCMGET after BIC(RTS): val=%#x err=%v", v, err)
+	}
+	if err := ttySetModem(fd, tiocmRTS); err != nil {
+		return fmt.Errorf("TIOCMSET(RTS): %w", err)
+	}
+	if v, err := ttyGetModem(fd); err != nil || (v&mask) != tiocmRTS {
+		return fmt.Errorf("TIOCMGET after SET(RTS): val=%#x err=%v", v, err)
+	}
+	return nil
+}
+
+func testTTYSerialLowLatency(fd int) error {
+	orig, err := ttyGetSerial(fd)
+	if err != nil {
+		return fmt.Errorf("TIOCGSERIAL: %w", err)
+	}
+	if orig.BaudBase <= 0 || orig.XmitFifoSize <= 0 {
+		return fmt.Errorf("TIOCGSERIAL unexpected values: baud_base=%d xmit_fifo_size=%d",
+			orig.BaudBase, orig.XmitFifoSize)
+	}
+	defer ttySetSerial(fd, orig)
+
+	ss := orig
+	ss.Flags |= asyncLowLatency
+	if err := ttySetSerial(fd, ss); err != nil {
+		return fmt.Errorf("TIOCSSERIAL(set ASYNC_LOW_LATENCY): %w", err)
+	}
+	got, err := ttyGetSerial(fd)
+	if err != nil {
+		return fmt.Errorf("TIOCGSERIAL after set: %w", err)
+	}
+	if (got.Flags & asyncLowLatency) == 0 {
+		return fmt.Errorf("ASYNC_LOW_LATENCY not reflected in TIOCGSERIAL (flags=%#x)", got.Flags)
+	}
+
+	ss.Flags &^= asyncLowLatency
+	if err := ttySetSerial(fd, ss); err != nil {
+		return fmt.Errorf("TIOCSSERIAL(clear ASYNC_LOW_LATENCY): %w", err)
+	}
+	got, err = ttyGetSerial(fd)
+	if err != nil {
+		return fmt.Errorf("TIOCGSERIAL after clear: %w", err)
+	}
+	if (got.Flags & asyncLowLatency) != 0 {
+		return fmt.Errorf("ASYNC_LOW_LATENCY not cleared in TIOCGSERIAL (flags=%#x)", got.Flags)
+	}
+	return nil
+}
+
+func runTTYCompatIoctls(devPath string, inheritedFD int) ttyCompatIoctlResult {
+	res := ttyCompatIoctlResult{EUID: os.Geteuid()}
+	fd := inheritedFD
+	if fd < 0 {
+		var err error
+		fd, err = syscall.Open(devPath, syscall.O_RDWR|syscall.O_NOCTTY|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			res.OpenErr = fmt.Sprintf("open %s: %v", devPath, err)
+			return res
+		}
+		defer syscall.Close(fd)
+	}
+	if err := testTTYModemLines(fd); err != nil {
+		res.ModemErr = err.Error()
+	}
+	if err := testTTYSerialLowLatency(fd); err != nil {
+		res.SerialErr = err.Error()
+	}
+	return res
+}
+
+func (r *runner) stepRS485CompatIoctls(devPath string) {
+	var res ttyCompatIoctlResult
+	ranAsNonRoot := false
+
+	if selfExe, err := os.Executable(); err == nil {
+		uid := uint32(65534)
+		gid := uint32(65534)
+		if s := os.Getenv("SUDO_UID"); s != "" {
+			if u, perr := strconv.ParseUint(s, 10, 32); perr == nil && u > 0 {
+				uid = uint32(u)
+			}
+		}
+		if s := os.Getenv("SUDO_GID"); s != "" {
+			if g, perr := strconv.ParseUint(s, 10, 32); perr == nil && g > 0 {
+				gid = uint32(g)
+			}
+		}
+
+		canOpenDirect := false
+		var groups []uint32
+		if fi, serr := os.Stat(devPath); serr == nil {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok && (st.Mode&0o060) == 0o060 && st.Gid != 0 {
+				gid = st.Gid
+				groups = []uint32{st.Gid}
+				canOpenDirect = true
+			}
+		}
+
+		var cmd *exec.Cmd
+		var parentFile *os.File
+		if canOpenDirect {
+			cmd = exec.Command(selfExe, "-tty-ioctl-only", devPath, "-tty-ioctl-json")
+		} else {
+			if fd, oerr := syscall.Open(devPath, syscall.O_RDWR|syscall.O_NOCTTY|syscall.O_NONBLOCK, 0); oerr == nil {
+				parentFile = os.NewFile(uintptr(fd), devPath)
+				cmd = exec.Command(selfExe, "-tty-ioctl-child-fd", "3", "-tty-ioctl-json")
+				cmd.ExtraFiles = []*os.File{parentFile}
+			}
+		}
+
+		if cmd != nil {
+			cmd.SysProcAttr = &syscall.SysProcAttr{
+				Credential: &syscall.Credential{
+					Uid:    uid,
+					Gid:    gid,
+					Groups: groups,
+				},
+			}
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			runErr := cmd.Run()
+			if parentFile != nil {
+				parentFile.Close()
+			}
+			if runErr == nil {
+				if jerr := json.Unmarshal(stdout.Bytes(), &res); jerr == nil && res.EUID != 0 {
+					ranAsNonRoot = true
+				}
+			} else {
+				r.info("非 root 子进程执行受限 (%v)，回退到当前进程执行 IOCTL 检查", runErr)
+			}
+		}
+	}
+
+	if !ranAsNonRoot {
+		res = runTTYCompatIoctls(devPath, -1)
+	}
+
+	tag := fmt.Sprintf("uid=%d", res.EUID)
+	if res.EUID != 0 {
+		tag = fmt.Sprintf("non-root uid=%d", res.EUID)
+	}
+	if res.OpenErr != "" {
+		r.err("TTY 兼容 IOCTL 打开 %s 失败 (%s): %s", devPath, tag, res.OpenErr)
+		return
+	}
+	if res.ModemErr == "" {
+		r.ok("TIOCMGET / TIOCMBIS / TIOCMBIC / TIOCMSET 读写闭环正常 (%s)", tag)
+	} else {
+		r.err("TIOCMGET/TIOCM* 校验失败 (%s): %s", tag, res.ModemErr)
+	}
+	if res.SerialErr == "" {
+		r.ok("TIOCGSERIAL / TIOCSSERIAL (ASYNC_LOW_LATENCY) 读写闭环正常 (%s)", tag)
+	} else {
+		r.err("TIOCGSERIAL/TIOCSSERIAL 校验失败 (%s): %s", tag, res.SerialErr)
+	}
+}
+
 func main() {
 	var cfg config
+	var ttyIoctlOnly string
+	var ttyIoctlChildFD int
+	var ttyIoctlJSON bool
 	flag.StringVar(&cfg.iface, "i", "enp0s31f6", "以太网卡名")
 	flag.StringVar(&cfg.mac, "m", "", "指定下位机 MAC (默认自动通过 ebctl scan 发现)")
 	flag.StringVar(&cfg.ebctlPath, "ebctl", "", "ebctl 可执行文件路径 (默认自动查找)")
@@ -1350,7 +1553,39 @@ func main() {
 	flag.IntVar(&cfg.stressCANCount, "stress-can-count", 500, "CAN 压测每通道对每种模式发送帧数")
 	flag.Var(&cfg.rs485Pairs, "rs485-pair", "手动指定 RS-485 物理回环对 (如 /dev/ttyEB0,/dev/ttyEB1，可重复传入)")
 	flag.Var(&cfg.canPairs, "can-pair", "手动指定 CAN 物理回环对 (如 ebcan0,ebcan1，可重复传入)")
+	flag.StringVar(&ttyIoctlOnly, "tty-ioctl-only", "", "仅对指定 TTY 设备执行无负载 IOCTL 回归测试 (TIOCM*/TIOCGSERIAL/TIOCSSERIAL，支持普通 dialout 用户无 sudo 运行)")
+	flag.IntVar(&ttyIoctlChildFD, "tty-ioctl-child-fd", -1, "内部参数：在已打开的 TTY FD 上执行 IOCTL 回归测试")
+	flag.BoolVar(&ttyIoctlJSON, "tty-ioctl-json", false, "内部参数：以 JSON 格式输出 TTY IOCTL 回归测试结果")
 	flag.Parse()
+
+	if ttyIoctlOnly != "" || ttyIoctlChildFD >= 0 {
+		res := runTTYCompatIoctls(ttyIoctlOnly, ttyIoctlChildFD)
+		if ttyIoctlJSON {
+			_ = json.NewEncoder(os.Stdout).Encode(res)
+			os.Exit(0)
+		}
+		failed := 0
+		if res.OpenErr != "" {
+			fmt.Printf("\033[31m[FAIL]\033[0m %s (uid=%d)\n", res.OpenErr, res.EUID)
+			os.Exit(1)
+		}
+		if res.ModemErr == "" {
+			fmt.Printf("\033[32m[PASS]\033[0m TIOCMGET / TIOCMBIS / TIOCMBIC / TIOCMSET 读写闭环正常 (uid=%d)\n", res.EUID)
+		} else {
+			failed++
+			fmt.Printf("\033[31m[FAIL]\033[0m TIOCMGET/TIOCM* 校验失败 (uid=%d): %s\n", res.EUID, res.ModemErr)
+		}
+		if res.SerialErr == "" {
+			fmt.Printf("\033[32m[PASS]\033[0m TIOCGSERIAL / TIOCSSERIAL (ASYNC_LOW_LATENCY) 读写闭环正常 (uid=%d)\n", res.EUID)
+		} else {
+			failed++
+			fmt.Printf("\033[31m[FAIL]\033[0m TIOCGSERIAL/TIOCSSERIAL 校验失败 (uid=%d): %s\n", res.EUID, res.SerialErr)
+		}
+		if failed > 0 {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(os.Stderr, "ERROR: 请使用 sudo 运行此测试工具（需要 CAP_NET_RAW / CAP_NET_ADMIN / ip link）")

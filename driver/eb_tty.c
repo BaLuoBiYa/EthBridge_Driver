@@ -18,6 +18,7 @@
 #include <linux/tty_driver.h>
 #include <linux/tty_flip.h>
 #include <linux/uaccess.h>
+#include <linux/version.h>
 #include <linux/workqueue.h>
 
 #include "eb_internal.h"
@@ -36,6 +37,11 @@ struct eb_tty_port {
 
 	/* Protected by node->cfg_lock */
 	bool cfg_synced;
+
+	/* Logical modem control & serial_struct flags */
+	spinlock_t ctrl_lock;
+	unsigned int mctrl;
+	int serial_flags;
 
 	/* TX ring buffer & bottom-half sender */
 	spinlock_t tx_lock;
@@ -256,7 +262,12 @@ static void eb_tty_hangup(struct tty_struct *tty)
 		tty_port_hangup(&ep->port);
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
 static ssize_t eb_tty_write(struct tty_struct *tty, const u8 *buf, size_t count)
+#else
+static int eb_tty_write(struct tty_struct *tty, const unsigned char *buf,
+			int count)
+#endif
 {
 	struct eb_tty_port *ep = tty->driver_data;
 	unsigned long flags;
@@ -265,8 +276,13 @@ static ssize_t eb_tty_write(struct tty_struct *tty, const u8 *buf, size_t count)
 	if (!ep || READ_ONCE(ep->disconnected) || !READ_ONCE(ep->node->online))
 		return -EIO;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
 	if (!count)
 		return 0;
+#else
+	if (count <= 0)
+		return 0;
+#endif
 
 	spin_lock_irqsave(&ep->tx_lock, flags);
 	written = kfifo_in(&ep->tx_fifo, buf, count);
@@ -275,7 +291,11 @@ static ssize_t eb_tty_write(struct tty_struct *tty, const u8 *buf, size_t count)
 	if (written > 0)
 		schedule_work(&ep->tx_work);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
 	return (ssize_t)written;
+#else
+	return (int)written;
+#endif
 }
 
 static unsigned int eb_tty_write_room(struct tty_struct *tty)
@@ -363,6 +383,74 @@ static void eb_tty_set_termios(struct tty_struct *tty,
 	mutex_unlock(&ep->node->cfg_lock);
 }
 
+static int eb_tty_tiocmget(struct tty_struct *tty)
+{
+	struct eb_tty_port *ep = tty->driver_data;
+	unsigned long flags;
+	unsigned int mctrl;
+
+	if (!ep || READ_ONCE(ep->disconnected))
+		return -ENODEV;
+
+	spin_lock_irqsave(&ep->ctrl_lock, flags);
+	mctrl = ep->mctrl;
+	spin_unlock_irqrestore(&ep->ctrl_lock, flags);
+
+	return mctrl;
+}
+
+static int eb_tty_tiocmset(struct tty_struct *tty, unsigned int set,
+			   unsigned int clear)
+{
+	struct eb_tty_port *ep = tty->driver_data;
+	const unsigned int lines = TIOCM_RTS | TIOCM_DTR;
+	unsigned long flags;
+
+	if (!ep || READ_ONCE(ep->disconnected))
+		return -ENODEV;
+
+	spin_lock_irqsave(&ep->ctrl_lock, flags);
+	ep->mctrl = (ep->mctrl | (set & lines)) & ~(clear & lines);
+	spin_unlock_irqrestore(&ep->ctrl_lock, flags);
+
+	return 0;
+}
+
+static int eb_tty_get_serial(struct tty_struct *tty, struct serial_struct *ss)
+{
+	struct eb_tty_port *ep = tty->driver_data;
+	unsigned long flags;
+
+	if (!ep || READ_ONCE(ep->disconnected))
+		return -ENODEV;
+
+	ss->type = PORT_UNKNOWN;
+	ss->line = ep->minor;
+	ss->baud_base = EB_TTY_MAX_BAUD;
+	ss->xmit_fifo_size = EB_TTY_TX_BUF_SIZE;
+
+	spin_lock_irqsave(&ep->ctrl_lock, flags);
+	ss->flags = ep->serial_flags;
+	spin_unlock_irqrestore(&ep->ctrl_lock, flags);
+
+	return 0;
+}
+
+static int eb_tty_set_serial(struct tty_struct *tty, struct serial_struct *ss)
+{
+	struct eb_tty_port *ep = tty->driver_data;
+	unsigned long flags;
+
+	if (!ep || READ_ONCE(ep->disconnected))
+		return -ENODEV;
+
+	spin_lock_irqsave(&ep->ctrl_lock, flags);
+	ep->serial_flags = ss->flags & ASYNC_LOW_LATENCY;
+	spin_unlock_irqrestore(&ep->ctrl_lock, flags);
+
+	return 0;
+}
+
 static int eb_tty_ioctl(struct tty_struct *tty, unsigned int cmd,
 			unsigned long arg)
 {
@@ -397,6 +485,10 @@ static const struct tty_operations eb_tty_ops = {
 	.chars_in_buffer = eb_tty_chars_in_buffer,
 	.flush_buffer = eb_tty_flush_buffer,
 	.set_termios = eb_tty_set_termios,
+	.tiocmget = eb_tty_tiocmget,
+	.tiocmset = eb_tty_tiocmset,
+	.get_serial = eb_tty_get_serial,
+	.set_serial = eb_tty_set_serial,
 	.ioctl = eb_tty_ioctl,
 };
 
@@ -468,6 +560,7 @@ int eb_tty_attach_ch(struct eb_channel *ch)
 	ep->ch_id = ch->ch_id;
 	strscpy(ep->ch_name, ch->name, sizeof(ep->ch_name));
 
+	spin_lock_init(&ep->ctrl_lock);
 	spin_lock_init(&ep->tx_lock);
 	INIT_WORK(&ep->tx_work, eb_tty_tx_work_fn);
 
@@ -510,6 +603,7 @@ int eb_tty_attach_ch(struct eb_channel *ch)
 void eb_tty_detach_ch(struct eb_channel *ch)
 {
 	struct eb_tty_port *ep = READ_ONCE(ch->priv);
+	struct tty_struct *tty;
 	unsigned long flags;
 
 	if (!ep)
@@ -528,7 +622,11 @@ void eb_tty_detach_ch(struct eb_channel *ch)
 	mutex_unlock(&eb_tty_lock);
 
 	tty_unregister_device(eb_tty_driver, ep->minor);
-	tty_port_tty_vhangup(&ep->port);
+	tty = tty_port_tty_get(&ep->port);
+	if (tty) {
+		tty_vhangup(tty);
+		tty_kref_put(tty);
+	}
 
 	spin_lock_irqsave(&ep->tx_lock, flags);
 	kfifo_reset(&ep->tx_fifo);

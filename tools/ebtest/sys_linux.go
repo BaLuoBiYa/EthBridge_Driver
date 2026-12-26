@@ -14,17 +14,27 @@ import (
 
 // Linux termios2 / RS-485 / TTY ioctl constants (identical on amd64 & arm64).
 const (
-	ioctlTCGETS2    = 0x802C542A
-	ioctlTCSETS2    = 0x402C542B
-	ioctlTCFLSH     = 0x540B
-	ioctlTCSBRK     = 0x5409
-	ioctlTIOCGRS485 = 0x542E
-	ioctlTIOCSRS485 = 0x542F
+	ioctlTCGETS2     = 0x802C542A
+	ioctlTCSETS2     = 0x402C542B
+	ioctlTCFLSH      = 0x540B
+	ioctlTCSBRK      = 0x5409
+	ioctlTIOCMGET    = 0x5415
+	ioctlTIOCMBIS    = 0x5416
+	ioctlTIOCMBIC    = 0x5417
+	ioctlTIOCMSET    = 0x5418
+	ioctlTIOCGSERIAL = 0x541E
+	ioctlTIOCSSERIAL = 0x541F
+	ioctlTIOCGRS485  = 0x542E
+	ioctlTIOCSRS485  = 0x542F
 
 	tcIFLUSH  = 0
 	tcIOFLUSH = 2
 
 	serRS485Enabled = 1 << 0
+
+	tiocmDTR        = 0x002
+	tiocmRTS        = 0x004
+	asyncLowLatency = 1 << 13
 
 	cFlagCS8    = 0x0030
 	cFlagCREAD  = 0x0080
@@ -57,6 +67,28 @@ type serialRS485 struct {
 	DelayRtsBeforeSend   uint32
 	DelayRtsAfterSend    uint32
 	Padding              [5]uint32
+}
+
+// serialStruct matches Linux include/uapi/linux/serial.h struct serial_struct.
+type serialStruct struct {
+	Type          int32
+	Line          int32
+	Port          uint32
+	Irq           int32
+	Flags         int32
+	XmitFifoSize  int32
+	CustomDivisor int32
+	BaudBase      int32
+	CloseDelay    uint16
+	IoType        uint8
+	ReservedChar  [1]uint8
+	Hub6          int32
+	ClosingWait   uint16
+	ClosingWait2  uint16
+	IomemBase     uintptr
+	IomemRegShift uint16
+	PortHigh      uint32
+	IomapBase     uintptr
 }
 
 // pollfd matches Linux struct pollfd.
@@ -190,6 +222,38 @@ func ttySetRS485(fd int, flags uint32) (uint32, error) {
 		return 0, err
 	}
 	return rs.Flags, nil
+}
+
+func ttyGetModem(fd int) (uint32, error) {
+	var m uint32
+	if err := ioctlPtr(fd, ioctlTIOCMGET, unsafe.Pointer(&m)); err != nil {
+		return 0, err
+	}
+	return m, nil
+}
+
+func ttyBisModem(fd int, bits uint32) error {
+	return ioctlPtr(fd, ioctlTIOCMBIS, unsafe.Pointer(&bits))
+}
+
+func ttyBicModem(fd int, bits uint32) error {
+	return ioctlPtr(fd, ioctlTIOCMBIC, unsafe.Pointer(&bits))
+}
+
+func ttySetModem(fd int, bits uint32) error {
+	return ioctlPtr(fd, ioctlTIOCMSET, unsafe.Pointer(&bits))
+}
+
+func ttyGetSerial(fd int) (serialStruct, error) {
+	var ss serialStruct
+	if err := ioctlPtr(fd, ioctlTIOCGSERIAL, unsafe.Pointer(&ss)); err != nil {
+		return ss, err
+	}
+	return ss, nil
+}
+
+func ttySetSerial(fd int, ss serialStruct) error {
+	return ioctlPtr(fd, ioctlTIOCSSERIAL, unsafe.Pointer(&ss))
 }
 
 func writeAllNonBlock(fd int, data []byte, timeout time.Duration) error {
